@@ -10,7 +10,7 @@ interface Shared {
   readonly service: ReturnType<typeof createSudoService>
 }
 
-const SHARED_KEY = Symbol.for("opencode-sudo.shared.v1")
+const SHARED_KEY = Symbol.for("opencode-sudo.shared.v2")
 
 function createHandlers(service: ReturnType<typeof createSudoService>) {
   const touch = () => {
@@ -55,11 +55,12 @@ function createHandlers(service: ReturnType<typeof createSudoService>) {
 async function getShared(options: ReturnType<typeof readConfig>): Promise<Shared> {
   const store = globalThis as unknown as Record<PropertyKey, unknown>
   const existing = store[SHARED_KEY] as Shared | undefined
-  if (existing) {
+  if (existing?.service && existing.runtime) {
     existing.refs += 1
     existing.service.configure(options)
     return existing
   }
+  if (existing) delete store[SHARED_KEY]
 
   let service: ReturnType<typeof createSudoService> | undefined
   const runtime = await createRuntime({
