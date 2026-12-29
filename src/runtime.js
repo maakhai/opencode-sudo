@@ -6,44 +6,21 @@ import path from "node:path"
 import { shellQuote } from "./command.js"
 import { which } from "./policy.js"
 
-export interface AskpassRequest {
-  readonly pid: number
-  readonly ppid: number
-  readonly prompt: string
-  readonly context: string
-  readonly sessionID: string
-  readonly validate: string
-}
-
-export interface AskpassResponse {
-  readonly ok: boolean
-  readonly value?: string
-  readonly error?: string
-}
-
-export interface RuntimeOptions {
-  onRequest(request: AskpassRequest, signal: AbortSignal): Promise<AskpassResponse>
-}
-
-export interface Runtime {
-  readonly dir: string
-  readonly binDir: string
-  readonly socketPath: string
-  readonly askpassPath: string
-  readonly sudoPath: string
-  writeValidationHelper(nonce: string): string
-  close(): Promise<void>
-}
-
-const ASKPASS_TIMEOUT_SECONDS = 180
+const ASKPASS_TIMEOUT_SECONDS = 3700
 const MAX_REQUEST_BYTES = 64 * 1024
 
-function writeExecutable(file: string, content: string) {
+function writeExecutable(file, content) {
   fs.writeFileSync(file, content, { mode: 0o700 })
   fs.chmodSync(file, 0o700)
 }
 
-function askpassSource(socketPath: string, validate: string) {
+/**
+ * The askpass helper runs as a child of sudo. It forwards the prompt and its
+ * context to the server over the private Unix socket and prints the password
+ * returned by the TUI. Validation helpers identify themselves with
+ * OPENCODE_SUDO_VALIDATE instead of embedding a per-run nonce.
+ */
+function askpassSource(socketPath) {
   return `#!/usr/bin/python3
 import json
 import os
@@ -51,7 +28,6 @@ import socket
 import sys
 
 SOCKET_PATH = ${JSON.stringify(socketPath)}
-VALIDATE = ${JSON.stringify(validate)}
 
 
 def fail(message):
@@ -70,7 +46,7 @@ def main():
             "prompt": sys.argv[1] if len(sys.argv) > 1 else "",
             "context": os.environ.get("OPENCODE_SUDO_CONTEXT", ""),
             "sessionID": os.environ.get("OPENCODE_SESSION_ID", ""),
-            "validate": VALIDATE,
+            "validate": os.environ.get("OPENCODE_SUDO_VALIDATE", ""),
         }
         sock.sendall((json.dumps(request) + "\\n").encode("utf-8"))
         data = b""
@@ -102,10 +78,9 @@ if __name__ == "__main__":
 `
 }
 
-function shimSource(sudoPath: string, askpassPath: string, socketPath: string) {
+function shimSource(sudoPath, askpassPath) {
   return `#!/bin/sh
 export SUDO_ASKPASS=${shellQuote(askpassPath)}
-export OPENCODE_SUDO_SOCK=${shellQuote(socketPath)}
 if [ "\${OPENCODE_SUDO_FORCE:-0}" = "1" ]; then
   exec ${shellQuote(sudoPath)} -k -A "$@"
 fi
@@ -113,8 +88,13 @@ exec ${shellQuote(sudoPath)} -A "$@"
 `
 }
 
-function normalizeRequest(raw: unknown): AskpassRequest {
-  const value = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {}
+/**
+ * Coerce one JSON request from the askpass helper into a complete shape.
+ *
+ * @param {unknown} raw
+ */
+export function normalizeRequest(raw) {
+  const value = raw && typeof raw === "object" ? /** @type {Record<string, unknown>} */ (raw) : {}
   const pid = Number(value.pid)
   const ppid = Number(value.ppid)
   return {
@@ -127,7 +107,13 @@ function normalizeRequest(raw: unknown): AskpassRequest {
   }
 }
 
-export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
+/**
+ * Write a private per-instance shim and askpass helper, then listen on its
+ * Unix socket for askpass requests.
+ *
+ * @param {{ onRequest: (request: ReturnType<typeof normalizeRequest>, signal: AbortSignal) => Promise<{ ok: boolean, value?: string, error?: string }> }} options
+ */
+export async function createRuntime(options) {
   const base =
     process.env.XDG_RUNTIME_DIR ||
     path.join(os.tmpdir(), `opencode-sudo-${process.getuid?.() ?? "user"}`)
@@ -149,22 +135,18 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
   const resolved = which("sudo")
   const sudoPath = resolved.startsWith("/") ? resolved : "/usr/bin/sudo"
 
-  writeExecutable(askpassPath, askpassSource(socketPath, ""))
-  writeExecutable(path.join(binDir, "sudo"), shimSource(sudoPath, askpassPath, socketPath))
-
-  const writeValidationHelper = (nonce: string) => {
-    const file = path.join(dir, `askpass-${nonce}.py`)
-    writeExecutable(file, askpassSource(socketPath, nonce))
-    return file
-  }
+  writeExecutable(askpassPath, askpassSource(socketPath))
+  writeExecutable(path.join(binDir, "sudo"), shimSource(sudoPath, askpassPath))
 
   fs.rmSync(socketPath, { force: true })
+  const sockets = new Set()
   const server = net.createServer((socket) => {
+    sockets.add(socket)
     let buffer = ""
     let handled = false
     const controller = new AbortController()
 
-    const finish = (response: AskpassResponse) => {
+    const finish = (response) => {
       if (handled) return
       handled = true
       try {
@@ -175,7 +157,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     }
 
     socket.setEncoding("utf8")
-    socket.on("data", (chunk: string) => {
+    socket.on("data", (chunk) => {
       if (handled) return
       buffer += chunk
       if (buffer.length > MAX_REQUEST_BYTES) {
@@ -184,10 +166,9 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
       }
       const newline = buffer.indexOf("\n")
       if (newline === -1) return
-      const line = buffer.slice(0, newline)
-      let parsed: unknown
+      let parsed
       try {
-        parsed = JSON.parse(line)
+        parsed = JSON.parse(buffer.slice(0, newline))
       } catch {
         finish({ ok: false, error: "invalid request" })
         return
@@ -200,11 +181,14 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
         })
     })
     socket.on("error", () => controller.abort())
-    socket.on("close", () => controller.abort())
+    socket.on("close", () => {
+      sockets.delete(socket)
+      controller.abort()
+    })
   })
 
-  await new Promise<void>((resolve, reject) => {
-    const onError = (error: Error) => reject(error)
+  await new Promise((resolve, reject) => {
+    const onError = (error) => reject(error)
     server.once("error", onError)
     server.listen(socketPath, () => {
       server.off("error", onError)
@@ -221,12 +205,9 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
   const close = async () => {
     if (closed) return
     closed = true
-    try {
-      server.closeAllConnections?.()
-    } catch {
-      // not available in every runtime
-    }
-    await new Promise<void>((resolve) => {
+    for (const socket of sockets) socket.destroy()
+    sockets.clear()
+    await new Promise((resolve) => {
       const timer = setTimeout(resolve, 1000)
       try {
         server.close(() => {
@@ -245,13 +226,5 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     }
   }
 
-  return {
-    dir,
-    binDir,
-    socketPath,
-    askpassPath,
-    sudoPath,
-    writeValidationHelper,
-    close,
-  }
+  return { dir, binDir, socketPath, askpassPath, sudoPath, close }
 }

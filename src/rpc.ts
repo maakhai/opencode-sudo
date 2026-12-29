@@ -3,7 +3,6 @@ import { Rpc } from "@opencode/plugin/rpc"
 export interface SudoRequest {
   readonly id: string
   readonly command: string
-  readonly contextCommand: string
   readonly cwd: string
   readonly sessionID: string
   readonly prompt: string
@@ -26,7 +25,6 @@ export function emptyRequest(): SudoRequest {
   return {
     id: "",
     command: "",
-    contextCommand: "",
     cwd: "",
     sessionID: "",
     prompt: "",
@@ -41,7 +39,6 @@ const requestSchema = {
   properties: {
     id: { type: "string" },
     command: { type: "string" },
-    contextCommand: { type: "string" },
     cwd: { type: "string" },
     sessionID: { type: "string" },
     prompt: { type: "string" },
@@ -52,7 +49,6 @@ const requestSchema = {
   required: [
     "id",
     "command",
-    "contextCommand",
     "cwd",
     "sessionID",
     "prompt",

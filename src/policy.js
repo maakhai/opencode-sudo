@@ -68,16 +68,19 @@ export function resolvePolicy(option, env = process.env, file = readPolicyFile(e
 const binaryCache = new Map()
 
 /**
- * Resolve a binary on PATH once per process, falling back to the bare name.
+ * Resolve a binary on PATH, falling back to the bare name. Results are cached
+ * per PATH so tests and environment changes never see a stale lookup.
  *
  * @param {string} binary
  * @param {NodeJS.ProcessEnv} [env]
  */
 export function which(binary, env = process.env) {
-  const cached = binaryCache.get(binary)
+  const pathValue = env.PATH ?? ""
+  const key = `${binary}\0${pathValue}`
+  const cached = binaryCache.get(key)
   if (cached) return cached
   let resolved = binary
-  for (const dir of (env.PATH ?? "").split(":")) {
+  for (const dir of pathValue.split(":")) {
     if (!dir) continue
     const candidate = path.join(dir, binary)
     try {
@@ -89,6 +92,6 @@ export function which(binary, env = process.env) {
       // ignore unreadable PATH entries
     }
   }
-  binaryCache.set(binary, resolved)
+  binaryCache.set(key, resolved)
   return resolved
 }

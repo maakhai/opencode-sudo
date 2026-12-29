@@ -27,6 +27,10 @@ test("hasResetFlag only looks at sudo options", () => {
   assert.equal(hasResetFlag(["/usr/bin/sudo", "-A", "true", "-k"]), false)
   assert.equal(hasResetFlag(["/usr/bin/sudo", "-A", "-u", "root", "true"]), false)
   assert.equal(hasResetFlag(["/usr/bin/sudo", "-A", "true"]), false)
+  assert.equal(hasResetFlag(["/usr/bin/sudo", "-u", "root", "-k", "true"]), true)
+  assert.equal(hasResetFlag(["/usr/bin/sudo", "--user", "root", "--reset-timestamp"]), true)
+  assert.equal(hasResetFlag(["/usr/bin/sudo", "-u", "root", "true", "-k"]), false)
+  assert.equal(hasResetFlag(["/usr/bin/sudo", "--", "-k"]), false)
 })
 
 test("stripSudoFlags removes only the shim's leading flags", () => {

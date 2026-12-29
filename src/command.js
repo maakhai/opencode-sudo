@@ -32,12 +32,28 @@ export function parseArgv(raw) {
  * @param {string[]} argv
  * @returns {boolean}
  */
+const OPTIONS_WITH_ARGUMENT = new Set([
+  "-u", "--user",
+  "-g", "--group",
+  "-h", "--host",
+  "-p", "--prompt",
+  "-C", "--close-from",
+  "-D", "--chdir",
+  "-r", "--role",
+  "-t", "--type",
+  "-T", "--command-timeout",
+  "-U", "--other-user",
+  "-R", "--chroot",
+])
+
 export function hasResetFlag(argv) {
-  for (let index = 1; index < argv.length; index++) {
+  let index = 1
+  while (index < argv.length) {
     const arg = argv[index]
     if (arg === "--") break
-    if (!arg.startsWith("-")) break
+    if (!arg.startsWith("-") || arg === "-") break
     if (arg === "-k" || arg === "--reset-timestamp") return true
+    index += OPTIONS_WITH_ARGUMENT.has(arg) ? 2 : 1
   }
   return false
 }

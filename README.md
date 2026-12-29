@@ -155,7 +155,9 @@ node --test test/*.test.js
 ```
 
 Tests cover command-position sudo detection, `/proc/<pid>/cmdline` parsing,
-policy precedence, the state file, and redaction.
+policy precedence, the state file, redaction, configuration bounds, the sudo
+state machine (cache, policy, validation, hooks), and the shim/askpass socket
+runtime.
 
 Manual check:
 
@@ -176,11 +178,14 @@ Manual check:
 
 | Path | Role |
 | --- | --- |
-| `src/index.ts` | Server: singleton, hooks, RPC handlers |
+| `src/index.ts` | Plugin wiring: process-wide singleton, hooks, RPC adapters |
+| `src/service.js` | Sudo state machine: pending requests, cache, validation, policy, redaction |
+| `src/runtime.js` | Private shim, askpass helper, and Unix socket transport |
+| `src/config.js` | Plugin option normalization and bounds |
 | `src/tui.tsx` | Framed masked modal, clickable actions, polling, `/sudo` |
 | `src/rpc.ts` | RPC contract |
-| `src/runtime.ts`, `src/*.js` | Shim, askpass, socket, scanner, policy, redaction |
-| `src/hint.js` | Compact agent hint selection |
+| `src/command.js`, `src/scanner.js`, `src/policy.js` | Shell command, sudo-site, and policy helpers |
+| `src/hint.js`, `src/redact.js`, `src/proc.js`, `src/audit.js` | Agent hint, redaction, process helpers, audit log |
 | `test/` | Unit tests |
 | `CHANGELOG.md` | Release history |
 

@@ -8,6 +8,7 @@ import {
   policyFile,
   readPolicyFile,
   resolvePolicy,
+  which,
   writePolicyFile,
 } from "../src/policy.js"
 
@@ -51,5 +52,19 @@ test("state file roundtrip", () => {
     assert.equal(resolvePolicy("on", env), "off")
   } finally {
     fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test("which resolves within the supplied PATH", () => {
+  const first = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-sudo-bin-a-"))
+  const second = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-sudo-bin-b-"))
+  try {
+    fs.writeFileSync(path.join(first, "sudo-test-bin"), "")
+    assert.equal(which("sudo-test-bin", { PATH: first }), path.join(first, "sudo-test-bin"))
+    assert.equal(which("sudo-test-bin", { PATH: second }), "sudo-test-bin")
+    assert.equal(which("missing-binary", { PATH: first }), "missing-binary")
+  } finally {
+    fs.rmSync(first, { recursive: true, force: true })
+    fs.rmSync(second, { recursive: true, force: true })
   }
 })

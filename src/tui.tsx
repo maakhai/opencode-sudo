@@ -2,10 +2,8 @@
 import { Show, createSignal, onCleanup, onMount } from "solid-js"
 import { Plugin } from "@opencode/plugin/tui"
 import type { Context } from "@opencode/plugin/tui/context"
-import { displayCommand } from "./command.js"
+import { readConfig } from "./config.js"
 import { SudoRpc, type SudoRequest, type SudoStatus } from "./rpc.js"
-
-const DEFAULT_TIMEOUT = 120
 
 function errorMessage(error: unknown): string {
   if (typeof error === "object" && error !== null) {
@@ -135,6 +133,7 @@ function FooterAction(props: {
 function SudoDialog(props: {
   ctx: Context
   request: SudoRequest
+  timeout: number
   onDone: () => void
   onCancel: (reason?: string) => void
 }) {
@@ -155,14 +154,12 @@ function SudoDialog(props: {
   const clearError = () => {
     if (error()) setError(undefined)
   }
-  const command = displayCommand(props.request.command, props.request.contextCommand)
 
-  const timeout = Number((props.ctx.options as Record<string, unknown>).timeout ?? DEFAULT_TIMEOUT)
   const timer = setTimeout(
     () => {
       if (!busy()) props.onCancel("Timed out.")
     },
-    (Math.max(5, Number.isFinite(timeout) ? timeout : DEFAULT_TIMEOUT) + 2) * 1000,
+    (props.timeout + 2) * 1000,
   )
 
   async function submit() {
@@ -218,38 +215,36 @@ function SudoDialog(props: {
       stopPropagation?: () => void
     }) => {
       if (key.eventType === "release") return
-      if (busy()) {
+      const consume = () => {
         key.preventDefault?.()
         key.stopPropagation?.()
+      }
+      if (busy()) {
+        consume()
         return
       }
       if (key.name === "escape" || (key.ctrl && key.name === "c")) {
-        key.preventDefault?.()
-        key.stopPropagation?.()
+        consume()
         props.onCancel("Cancelled by user.")
         return
       }
       if (key.name === "return" || key.name === "enter") {
-        key.preventDefault?.()
-        key.stopPropagation?.()
+        consume()
         void submit()
         return
       }
       if (key.name === "backspace" || key.name === "delete") {
-        key.preventDefault?.()
-        key.stopPropagation?.()
+        consume()
         clearError()
         setValue((current) => current.slice(0, -1))
         return
       }
       if (key.name === "tab") {
-        key.preventDefault?.()
-        key.stopPropagation?.()
+        consume()
         return
       }
       if (key.ctrl && key.name === "u") {
-        key.preventDefault?.()
-        key.stopPropagation?.()
+        consume()
         clearError()
         setValue("")
         return
@@ -259,8 +254,7 @@ function SudoDialog(props: {
       if (typeof sequence !== "string" || Array.from(sequence).length !== 1) return
       const code = sequence.codePointAt(0) ?? 0
       if (code < 32 || code === 127) return
-      key.preventDefault?.()
-      key.stopPropagation?.()
+      consume()
       clearError()
       setValue((current) => current + sequence)
     }
@@ -311,7 +305,7 @@ function SudoDialog(props: {
         <b>OpenCode wants to run as root.</b>
       </text>
 
-      <CommandBlock theme={theme} label="COMMAND" command={command} />
+      <CommandBlock theme={theme} label="COMMAND" command={props.request.command} />
 
       <box flexDirection="column" marginTop={1}>
         <box flexDirection="row" gap={2}>
@@ -378,6 +372,7 @@ function SudoDialog(props: {
 export default Plugin.define({
   id: "opencode-sudo",
   setup(ctx) {
+    const config = readConfig(ctx.options)
     let open = false
     let polling = false
     let disposed = false
@@ -425,6 +420,7 @@ export default Plugin.define({
             <SudoDialog
               ctx={ctx}
               request={request}
+              timeout={config.timeout}
               onDone={() => close("done")}
               onCancel={(reason) => close("cancel", reason)}
             />
@@ -449,8 +445,7 @@ export default Plugin.define({
         return
       }
 
-      const notify = (ctx.options as Record<string, unknown>).notify !== false
-      if (notify) {
+      if (config.notify) {
         void ctx.attention
           .notify({
             title: "sudo",
